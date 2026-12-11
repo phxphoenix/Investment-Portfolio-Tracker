@@ -89,4 +89,27 @@ describe("RFC 9457 api-error helper", () => {
     expect(JSON.stringify(body500)).not.toContain("supersecret");
     expect(JSON.stringify(body500)).not.toContain("10.0.0.5");
   });
+
+  it("maps SyntaxError from malformed JSON bodies to 400 INVALID_JSON problem details", async () => {
+    const syntaxErr = new SyntaxError(
+      "Expected property name or '}' in JSON at position 1"
+    );
+    const res = handleRouteError(syntaxErr, {
+      instance: "/api/admin/users/u-1",
+      traceId: "trace-json",
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get("content-type")).toContain("application/problem+json");
+    const body = await res.json();
+    expect(body).toMatchObject({
+      type: "urn:portfolio:error:INVALID_JSON",
+      title: "Invalid JSON payload",
+      status: 400,
+      detail: "Request body must be valid JSON.",
+      instance: "/api/admin/users/u-1",
+      traceId: "trace-json",
+      code: "INVALID_JSON",
+    });
+  });
 });

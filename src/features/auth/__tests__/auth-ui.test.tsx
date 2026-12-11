@@ -1,9 +1,10 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrivacyModeProvider } from "@/components/shell/PrivacyModeContext";
 import { ThemeProvider } from "@/components/shell/ThemeContext";
+import { TopBar } from "@/components/shell/TopBar";
 import { AuthAccessView } from "@/features/auth/components/AuthAccessView";
 import { SecuritySettingsView } from "@/features/auth/components/SecuritySettingsView";
 
@@ -15,8 +16,20 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/settings/security",
 }));
 
+function normalizeTokens(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 describe("AuthAccessView & SecuritySettingsView UI (auth-access)", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   beforeEach(() => {
+    window.localStorage.clear();
     vi.restoreAllMocks();
     pushMock.mockReset();
     refreshMock.mockReset();
@@ -151,5 +164,89 @@ describe("AuthAccessView & SecuritySettingsView UI (auth-access)", () => {
       ).not.toBeInTheDocument();
     });
     expect(openBtn).toHaveFocus();
+  });
+
+  it("satisfies WCAG 2.1 SC 2.5.3 (accessible name contains visible text) on AuthAccessView theme toggle (DEF-1)", async () => {
+    const user = userEvent.setup();
+    render(
+      <ThemeProvider initialTheme="dark">
+        <AuthAccessView initialMode="login" inviteOnly={true} />
+      </ThemeProvider>
+    );
+
+    const toLightBtn = screen.getByRole("button", {
+      name: /Switch to light theme/i,
+    });
+    expect(toLightBtn).toHaveTextContent("Theme: Dark");
+    expect(
+      normalizeTokens(toLightBtn.getAttribute("aria-label") ?? "")
+    ).toContain(normalizeTokens(toLightBtn.textContent ?? ""));
+
+    await user.click(toLightBtn);
+
+    const toDarkBtn = screen.getByRole("button", {
+      name: /Switch to dark theme/i,
+    });
+    expect(toDarkBtn).toHaveTextContent("Theme: Light");
+    expect(
+      normalizeTokens(toDarkBtn.getAttribute("aria-label") ?? "")
+    ).toContain(normalizeTokens(toDarkBtn.textContent ?? ""));
+  });
+
+  it("satisfies WCAG 2.1 SC 2.5.3 on TopBar Privacy Mode and Theme toggles across states (DEF-2)", async () => {
+    const user = userEvent.setup();
+    render(
+      <ThemeProvider initialTheme="dark">
+        <PrivacyModeProvider initialPrivacyMode={false} syncToServer={false}>
+          <TopBar
+            user={{
+              id: "user-1",
+              name: "Alex Kowalski",
+              email: "investor@example.com",
+              role: "USER",
+              baseCurrency: "PLN",
+            }}
+          />
+        </PrivacyModeProvider>
+      </ThemeProvider>
+    );
+
+    // Privacy toggle (off -> masked)
+    const enablePrivacyBtn = screen.getByRole("button", {
+      name: /Enable privacy mode/i,
+    });
+    expect(enablePrivacyBtn.textContent?.trim()).toBe("Privacy: Off");
+    expect(
+      normalizeTokens(enablePrivacyBtn.getAttribute("aria-label") ?? "")
+    ).toContain(normalizeTokens(enablePrivacyBtn.textContent ?? ""));
+
+    await user.click(enablePrivacyBtn);
+
+    const disablePrivacyBtn = screen.getByRole("button", {
+      name: /Disable privacy mode/i,
+    });
+    expect(disablePrivacyBtn.textContent?.trim()).toBe("Privacy: Masked");
+    expect(
+      normalizeTokens(disablePrivacyBtn.getAttribute("aria-label") ?? "")
+    ).toContain(normalizeTokens(disablePrivacyBtn.textContent ?? ""));
+
+    // Theme toggle (dark -> light)
+    const toLightBtn = screen.getByRole("button", {
+      name: /Switch to light theme/i,
+    });
+    expect(toLightBtn.textContent?.trim()).toBe("Dark");
+    expect(
+      normalizeTokens(toLightBtn.getAttribute("aria-label") ?? "")
+    ).toContain(normalizeTokens(toLightBtn.textContent ?? ""));
+
+    await user.click(toLightBtn);
+
+    const toDarkBtn = screen.getByRole("button", {
+      name: /Switch to dark theme/i,
+    });
+    expect(toDarkBtn.textContent?.trim()).toBe("Light");
+    expect(
+      normalizeTokens(toDarkBtn.getAttribute("aria-label") ?? "")
+    ).toContain(normalizeTokens(toDarkBtn.textContent ?? ""));
   });
 });

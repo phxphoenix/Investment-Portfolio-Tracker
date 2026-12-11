@@ -80,18 +80,19 @@ export function TopBar({ user }: { user?: ShellUserSummary | null }) {
           onClick={togglePrivacyMode}
           aria-pressed={isPrivacyMode}
           aria-label={
-            isPrivacyMode ? "Disable privacy mode" : "Enable privacy mode"
+            isPrivacyMode
+              ? "Privacy: Masked — disable privacy mode"
+              : "Privacy: Off — enable privacy mode"
           }
         >
           {isPrivacyMode ? (
-            <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+            <EyeOff className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           ) : (
-            <Eye className="h-4 w-4" strokeWidth={1.75} />
+            <Eye className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           )}
           <span className="hidden sm:inline">
             {isPrivacyMode ? "Privacy: Masked" : "Privacy: Off"}
           </span>
-          <span className="sm:hidden">{isPrivacyMode ? "***" : "Show"}</span>
         </Button>
 
         <Button
@@ -100,13 +101,15 @@ export function TopBar({ user }: { user?: ShellUserSummary | null }) {
           onClick={toggleTheme}
           aria-pressed={theme === "dark"}
           aria-label={
-            theme === "dark" ? "Switch to light theme" : "Switch to dark theme"
+            theme === "dark"
+              ? "Dark — switch to light theme"
+              : "Light — switch to dark theme"
           }
         >
           {theme === "dark" ? (
-            <Moon className="h-4 w-4" strokeWidth={1.75} />
+            <Moon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           ) : (
-            <Sun className="h-4 w-4" strokeWidth={1.75} />
+            <Sun className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           )}
           <span className="hidden sm:inline">
             {theme === "dark" ? "Dark" : "Light"}
@@ -120,7 +123,7 @@ export function TopBar({ user }: { user?: ShellUserSummary | null }) {
               aria-label="Security settings"
               className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-sm border border-border bg-surface-muted px-2.5 text-text no-underline hover:border-primary lg:hidden"
             >
-              <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
+              <ShieldCheck className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </Link>
             <Button
               variant="secondary"
@@ -129,7 +132,7 @@ export function TopBar({ user }: { user?: ShellUserSummary | null }) {
               isLoading={signingOut}
               aria-label="Sign out"
             >
-              <LogOut className="h-4 w-4" strokeWidth={1.75} />
+              <LogOut className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               <span className="hidden sm:inline">Sign Out</span>
             </Button>
           </>

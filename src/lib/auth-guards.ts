@@ -1,3 +1,4 @@
+import { getSessionCookie } from "better-auth/cookies";
 import { headers } from "next/headers";
 import { withAuthTransaction } from "@/db/client";
 import { getAuth, runInAuthTx } from "@/features/auth/server/auth";
@@ -22,10 +23,16 @@ export interface AuthenticatedSession {
   };
 }
 
-export async function getOptionalSession(
+async function loadAuthenticatedSession(
   requestHeaders?: Headers
 ): Promise<AuthenticatedSession | null> {
   const hdrs = requestHeaders ?? (await headers());
+
+  // Short-circuit before touching PostgreSQL or Better Auth when no session cookie is present.
+  if (!getSessionCookie(hdrs)) {
+    return null;
+  }
+
   const raw = await runInAuthTx(async () =>
     getAuth().api.getSession({ headers: hdrs })
   );
@@ -77,10 +84,20 @@ export async function getOptionalSession(
   };
 }
 
+export async function getOptionalSession(
+  requestHeaders?: Headers
+): Promise<AuthenticatedSession | null> {
+  const session = await loadAuthenticatedSession(requestHeaders);
+  if (!session || session.user.status === "SUSPENDED") {
+    return null;
+  }
+  return session;
+}
+
 export async function requireSession(
   requestHeaders?: Headers
 ): Promise<AuthenticatedSession> {
-  const session = await getOptionalSession(requestHeaders);
+  const session = await loadAuthenticatedSession(requestHeaders);
   if (!session) {
     throw new ApiError({
       status: 401,

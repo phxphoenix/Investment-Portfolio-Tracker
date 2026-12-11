@@ -195,13 +195,15 @@ export function AuthAccessView({
           onClick={toggleTheme}
           aria-pressed={theme === "dark"}
           aria-label={
-            theme === "dark" ? "Switch to light theme" : "Switch to dark theme"
+            theme === "dark"
+              ? "Theme: Dark — switch to light theme"
+              : "Theme: Light — switch to dark theme"
           }
         >
           {theme === "dark" ? (
-            <Moon className="h-4 w-4" strokeWidth={1.75} />
+            <Moon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           ) : (
-            <Sun className="h-4 w-4" strokeWidth={1.75} />
+            <Sun className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           )}
           <span>Theme: {theme === "dark" ? "Dark" : "Light"}</span>
         </Button>

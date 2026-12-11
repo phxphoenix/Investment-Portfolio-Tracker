@@ -104,6 +104,18 @@ export function handleRouteError(
     );
   }
 
+  if (err instanceof SyntaxError) {
+    return problemResponse(
+      new ApiError({
+        status: 400,
+        code: "INVALID_JSON",
+        title: "Invalid JSON payload",
+        detail: "Request body must be valid JSON.",
+      }),
+      { instance: opts?.instance, traceId }
+    );
+  }
+
   const pgCode = getPgCode(err);
   if (pgCode === "42501") {
     return problemResponse(

@@ -295,3 +295,41 @@ $$;
 
 REVOKE ALL ON FUNCTION public.get_distinct_active_instrument_ids() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_distinct_active_instrument_ids() TO app_runtime;
+
+-- 6. Least-Privilege Session Revocation for Admin User Suspension (SEC-03)
+-- Allows admin_directory scope to delete a suspended user's active sessions
+-- without granting SELECT visibility on session tokens to admin_directory.
+DO $$
+BEGIN
+  IF current_user <> 'app_runtime' THEN
+    EXECUTE format(
+      'DROP POLICY IF EXISTS sessions_owner_revoke ON public.sessions; ' ||
+      'CREATE POLICY sessions_owner_revoke ON public.sessions FOR ALL TO %I USING (true) WITH CHECK (true);',
+      current_user
+    );
+  END IF;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.revoke_user_sessions(p_user_id uuid)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_deleted integer := 0;
+BEGIN
+  IF current_setting('app.system_scope', true) IS DISTINCT FROM 'admin_directory' THEN
+    RAISE EXCEPTION 'forbidden: revoke_user_sessions requires admin_directory scope'
+      USING ERRCODE = '42501';
+  END IF;
+
+  DELETE FROM public.sessions WHERE user_id = p_user_id;
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  RETURN v_deleted;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.revoke_user_sessions(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.revoke_user_sessions(uuid) TO app_runtime;
