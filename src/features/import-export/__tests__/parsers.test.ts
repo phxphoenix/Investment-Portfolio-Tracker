@@ -1,7 +1,11 @@
-import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
 import { MAX_IMPORT_FILE_BYTES } from "@/features/import-export/contracts";
 import {
+  buildMinimalXlsxBuffer,
+  buildSyntheticZipBuffer,
+} from "@/features/import-export/__tests__/xlsx-test-helper";
+import {
+  parseXlsxBuffer,
   readTabularCsvText,
   readTabularImportFile,
 } from "@/features/import-export/server/file-reader";
@@ -17,15 +21,7 @@ import {
 async function buildXlsxBuffer(
   sheets: Array<{ name: string; rows: unknown[][] }>
 ): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook();
-  for (const s of sheets) {
-    const ws = wb.addWorksheet(s.name);
-    for (const r of s.rows) {
-      ws.addRow(r);
-    }
-  }
-  const ab = await wb.xlsx.writeBuffer();
-  return Buffer.from(ab);
+  return buildMinimalXlsxBuffer(sheets);
 }
 
 describe("Number & Date Normalization", () => {
@@ -308,5 +304,292 @@ describe("File Reader Security Ceilings & Format Parsers (AC-11)", () => {
       status: 413,
       code: "PAYLOAD_TOO_LARGE",
     });
+  });
+
+  it("fails closed on totalEntries = 0 in EOCD (SEC-01 zero-entry bypass)", async () => {
+    const sheetXml =
+      '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>ColA</t></is></c><c r="B1" t="inlineStr"><is><t>ColB</t></is></c></row></sheetData></worksheet>';
+    const crafted = buildSyntheticZipBuffer(
+      [
+        {
+          fileName: "xl/worksheets/sheet1.xml",
+          data: Buffer.from(sheetXml, "utf8"),
+        },
+      ],
+      { totalEntriesOverride: 0 }
+    );
+
+    await expect(
+      readTabularImportFile({
+        buffer: crafted,
+        fileName: "zero-entries.xlsx",
+        preset: "universal",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "INVALID_FILE_FORMAT",
+    });
+  });
+
+  it("fails closed on shifted cdOffset / extraBytes > 0 (SEC-01 cdOffset + cdSize !== eocdOffset)", async () => {
+    const sheetXml =
+      '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>ColA</t></is></c><c r="B1" t="inlineStr"><is><t>ColB</t></is></c></row></sheetData></worksheet>';
+    const shifted = buildSyntheticZipBuffer(
+      [
+        {
+          fileName: "xl/worksheets/sheet1.xml",
+          data: Buffer.from(sheetXml, "utf8"),
+        },
+      ],
+      { cdOffsetShift: -8 }
+    );
+
+    await expect(
+      readTabularImportFile({
+        buffer: shifted,
+        fileName: "shifted-cd.xlsx",
+        preset: "universal",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "INVALID_FILE_FORMAT",
+    });
+
+    const prepended = buildSyntheticZipBuffer(
+      [
+        {
+          fileName: "xl/worksheets/sheet1.xml",
+          data: Buffer.from(sheetXml, "utf8"),
+        },
+      ],
+      {
+        prependBytes: Buffer.from("PK\x03\x04EXTRA_PADDING!", "utf8"),
+        cdOffsetShift: -18,
+      }
+    );
+
+    await expect(
+      readTabularImportFile({
+        buffer: prepended,
+        fileName: "prepended-extra.xlsx",
+        preset: "universal",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "INVALID_FILE_FORMAT",
+    });
+  });
+
+  it("fails closed when Central Directory entry signature is invalid or truncated (never silently breaks)", async () => {
+    const sheetXml =
+      '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>A</t></is></c><c r="B1" t="inlineStr"><is><t>B</t></is></c></row></sheetData></worksheet>';
+    const zip = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: Buffer.from(sheetXml, "utf8"),
+      },
+    ]);
+
+    // Corrupt the Central Directory signature 0x02014b50 -> 0x02014b59
+    const cdSigIndex = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    expect(cdSigIndex).toBeGreaterThan(0);
+    zip[cdSigIndex + 3] = 0x99;
+
+    await expect(
+      readTabularImportFile({
+        buffer: zip,
+        fileName: "bad-cd-sig.xlsx",
+        preset: "universal",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "INVALID_FILE_FORMAT",
+    });
+  });
+
+  it("aborts streaming inflation without OOM on spoofed uncompressedSize zip bomb (> 25 MB entry)", async () => {
+    // Allocate 27 MB of compressible bytes, deflate with zlib, but lie in ZIP header claiming 128 bytes!
+    const hugePayload = Buffer.alloc(27 * 1024 * 1024, 0x41);
+    const spoofedZip = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: hugePayload,
+        method: 8,
+        uncompressedSizeOverride: 128,
+      },
+    ]);
+
+    expect(spoofedZip.byteLength).toBeLessThan(MAX_IMPORT_FILE_BYTES);
+
+    await expect(
+      readTabularImportFile({
+        buffer: spoofedZip,
+        fileName: "spoofed-bomb.xlsx",
+        preset: "xtb",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "FILE_TOO_LARGE",
+    });
+  });
+
+  it("aborts streaming inflation on cumulative > 50 MB multi-entry spoofed zip bomb", async () => {
+    // 3 entries of 19 MB each (each < 25 MB, cumulative 57 MB > 50 MB), headers lie claiming 64 bytes each
+    const partPayload = Buffer.alloc(19 * 1024 * 1024, 0x42);
+    const multiBomb = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: partPayload,
+        method: 8,
+        uncompressedSizeOverride: 64,
+      },
+      {
+        fileName: "xl/worksheets/sheet2.xml",
+        data: partPayload,
+        method: 8,
+        uncompressedSizeOverride: 64,
+      },
+      {
+        fileName: "xl/worksheets/sheet3.xml",
+        data: partPayload,
+        method: 8,
+        uncompressedSizeOverride: 64,
+      },
+    ]);
+
+    expect(multiBomb.byteLength).toBeLessThan(MAX_IMPORT_FILE_BYTES);
+
+    await expect(
+      readTabularImportFile({
+        buffer: multiBomb,
+        fileName: "cumulative-bomb.xlsx",
+        preset: "universal",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "FILE_TOO_LARGE",
+    });
+  });
+
+  it("rejects unsupported ZIP compression methods", async () => {
+    const unsupportedMethodZip = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: Buffer.from("<worksheet/>", "utf8"),
+        method: 99,
+      },
+    ]);
+
+    await expect(
+      readTabularImportFile({
+        buffer: unsupportedMethodZip,
+        fileName: "bad-method.xlsx",
+        preset: "universal",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "INVALID_FILE_FORMAT",
+    });
+  });
+
+  it("rejects XXE <!DOCTYPE and <!ENTITY payloads in XLSX XML", async () => {
+    const xxeWorksheet =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<!DOCTYPE worksheet [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>' +
+      '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>&xxe;</t></is></c><c r="B1" t="inlineStr"><is><t>Col2</t></is></c></row></sheetData></worksheet>';
+
+    const xxeZip = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: Buffer.from(xxeWorksheet, "utf8"),
+      },
+    ]);
+
+    await expect(
+      readTabularImportFile({
+        buffer: xxeZip,
+        fileName: "xxe.xlsx",
+        preset: "universal",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "INVALID_FILE_FORMAT",
+    });
+  });
+
+  it("parses inlineStr, str formula results, XML entities, STORE entries, sparse columns & Excel serial dates", async () => {
+    const worksheetXml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      "<sheetData>" +
+      '<row r="1">' +
+      '<c r="A1" t="inlineStr"><is><t>executed_at</t></is></c>' +
+      '<c r="B1" t="s"><v>0</v></c>' +
+      '<c r="C1" t="str"><f>"type"</f><v>type</v></c>' +
+      '<c r="D1" t="inlineStr"><is><r><t>quan</t></r><r><t>tity</t></r></is></c>' +
+      '<c r="E1" t="s"><v>1</v></c>' +
+      '<c r="F1" t="inlineStr"><is><t>notes</t></is></c>' +
+      "</row>" +
+      '<row r="2">' +
+      '<c r="A2" s="1"><v>46364.5</v></c>' +
+      '<c r="B2" t="inlineStr"><is><t>AT&amp;T &lt;Test&gt; &quot;Corp&quot; &apos;Inc&apos; &#x23;1</t></is></c>' +
+      '<c r="C2" t="s"><v>2</v></c>' +
+      '<c r="D2"><v>2.5</v></c>' +
+      '<c r="E2"><v>100.25</v></c>' +
+      '<c r="F2" t="s"><v>3</v></c>' +
+      "</row>" +
+      "</sheetData>" +
+      "</worksheet>";
+
+    const sharedStringsXml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      "<si><t>ticker</t></si>" +
+      "<si><t>unit_price</t></si>" +
+      "<si><t>BUY</t></si>" +
+      "<si><t>Clean</t><rPh><t>IgnoredRuby</t></rPh></si>" +
+      "</sst>";
+
+    const stylesXml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      "<cellXfs count=\"2\"><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/></cellXfs>" +
+      "</styleSheet>";
+
+    const storedXlsx = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/sharedStrings.xml",
+        data: Buffer.from(sharedStringsXml, "utf8"),
+        method: 0,
+      },
+      {
+        fileName: "xl/styles.xml",
+        data: Buffer.from(stylesXml, "utf8"),
+        method: 0,
+      },
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: Buffer.from(worksheetXml, "utf8"),
+        method: 0,
+      },
+    ]);
+
+    const tabular = await parseXlsxBuffer(storedXlsx, "universal");
+    expect(tabular.headers).toEqual([
+      "executed_at",
+      "ticker",
+      "type",
+      "quantity",
+      "unit_price",
+      "notes",
+    ]);
+    expect(tabular.rows).toHaveLength(1);
+    expect(tabular.rows[0]?.cells.ticker).toBe('AT&T <Test> "Corp" \'Inc\' #1');
+    expect(tabular.rows[0]?.cells.notes).toBe("Clean");
+    expect(tabular.rows[0]?.cells.quantity).toBe(2.5);
+    expect(tabular.rows[0]?.cells.executed_at).toBeInstanceOf(Date);
+    expect((tabular.rows[0]?.cells.executed_at as Date).toISOString()).toBe(
+      "2026-12-08T12:00:00.000Z"
+    );
   });
 });

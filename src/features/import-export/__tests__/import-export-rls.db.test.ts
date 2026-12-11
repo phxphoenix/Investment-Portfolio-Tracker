@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import ExcelJS from "exceljs";
 import Papa from "papaparse";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildMinimalXlsxBuffer } from "@/features/import-export/__tests__/xlsx-test-helper";
 import {
   executeWithAuthContext,
   executeWithSyncContext,
@@ -64,13 +64,9 @@ async function createIsolatedImportDb() {
 }
 
 async function buildXtbXlsx(rows: unknown[][]): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet("Cash Operation History");
-  for (const r of rows) {
-    ws.addRow(r);
-  }
-  const ab = await wb.xlsx.writeBuffer();
-  return Buffer.from(ab);
+  return buildMinimalXlsxBuffer([
+    { name: "Cash Operation History", rows },
+  ]);
 }
 
 describe("CSV/XLSX Import & Export PostgreSQL RLS Integration (AC-10, AC-11, AC-15, AC-16)", () => {

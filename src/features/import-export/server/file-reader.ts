@@ -1,11 +1,10 @@
-import ExcelJS from "exceljs";
 import Papa from "papaparse";
 import {
   type ImportPreset,
   MAX_IMPORT_FILE_BYTES,
   MAX_IMPORT_ROWS,
-  MAX_XLSX_UNCOMPRESSED_BYTES,
 } from "@/features/import-export/contracts";
+import { extractPrimaryXlsxSheet } from "@/features/import-export/server/xlsx-reader";
 import { ApiError } from "@/lib/api-error";
 
 export interface RawTabularRow {
@@ -333,181 +332,12 @@ export function readTabularCsvText(input: {
   return matrixToTabularResult(parsed.data, input.preset);
 }
 
-/**
- * Inspects PKZIP Central Directory headers before inflating `.xlsx` entries
- * to prevent zip-bombs (`MAX_XLSX_UNCOMPRESSED_BYTES` = 50 MB, max 500 entries).
- */
-function assertSafeXlsxZipArchive(buffer: Buffer): void {
-  if (
-    buffer.length < 22 ||
-    buffer[0] !== 0x50 ||
-    buffer[1] !== 0x4b ||
-    (buffer[2] !== 0x03 && buffer[2] !== 0x05)
-  ) {
-    throw new ApiError({
-      status: 400,
-      code: "INVALID_FILE_FORMAT",
-      title: "Invalid XLSX Format",
-      detail: "Uploaded .xlsx file does not have a valid ZIP container signature.",
-    });
-  }
-
-  // Locate End of Central Directory (0x06054b50) scanning backwards
-  const searchStart = Math.max(0, buffer.length - 65_557);
-  let eocdOffset = -1;
-  for (let i = buffer.length - 22; i >= searchStart; i -= 1) {
-    if (
-      buffer[i] === 0x50 &&
-      buffer[i + 1] === 0x4b &&
-      buffer[i + 2] === 0x05 &&
-      buffer[i + 3] === 0x06
-    ) {
-      eocdOffset = i;
-      break;
-    }
-  }
-
-  if (eocdOffset === -1) {
-    throw new ApiError({
-      status: 400,
-      code: "INVALID_FILE_FORMAT",
-      title: "Invalid XLSX Format",
-      detail: "Corrupted .xlsx archive (missing ZIP central directory).",
-    });
-  }
-
-  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
-  const cdSize = buffer.readUInt32LE(eocdOffset + 12);
-  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
-
-  if (
-    totalEntries === 0xffff ||
-    cdOffset === 0xffffffff ||
-    cdSize === 0xffffffff ||
-    totalEntries > 500
-  ) {
-    throw new ApiError({
-      status: 413,
-      code: "PAYLOAD_TOO_LARGE",
-      title: "Archive Rejected",
-      detail: "XLSX archive exceeds safe entry count or size bounds.",
-    });
-  }
-
-  let cursor = cdOffset;
-  let totalUncompressed = 0;
-
-  for (let idx = 0; idx < totalEntries; idx += 1) {
-    if (cursor + 46 > buffer.length) break;
-    const sig = buffer.readUInt32LE(cursor);
-    if (sig !== 0x02014b50) break;
-
-    const compressedSize = buffer.readUInt32LE(cursor + 20);
-    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
-    const fileNameLen = buffer.readUInt16LE(cursor + 28);
-    const extraLen = buffer.readUInt16LE(cursor + 30);
-    const commentLen = buffer.readUInt16LE(cursor + 32);
-
-    if (
-      compressedSize === 0xffffffff ||
-      uncompressedSize === 0xffffffff ||
-      uncompressedSize > 25 * 1024 * 1024
-    ) {
-      throw new ApiError({
-        status: 413,
-        code: "PAYLOAD_TOO_LARGE",
-        title: "Zip-Bomb Protection Triggered",
-        detail: "XLSX entry uncompressed size exceeds safety ceiling.",
-      });
-    }
-
-    if (
-      uncompressedSize > 1_000_000 &&
-      compressedSize > 0 &&
-      uncompressedSize / compressedSize > 200
-    ) {
-      throw new ApiError({
-        status: 413,
-        code: "PAYLOAD_TOO_LARGE",
-        title: "Zip-Bomb Protection Triggered",
-        detail: "XLSX archive compression ratio exceeds safety ceiling.",
-      });
-    }
-
-    totalUncompressed += uncompressedSize;
-    if (totalUncompressed > MAX_XLSX_UNCOMPRESSED_BYTES) {
-      throw new ApiError({
-        status: 413,
-        code: "PAYLOAD_TOO_LARGE",
-        title: "Zip-Bomb Protection Triggered",
-        detail: "XLSX total uncompressed content exceeds the 50 MB safety ceiling.",
-      });
-    }
-
-    cursor += 46 + fileNameLen + extraLen + commentLen;
-  }
-}
-
-function extractExcelCellValue(value: ExcelJS.CellValue): unknown {
-  if (value === null || value === undefined) return "";
-  if (value instanceof Date) return value;
-  if (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
-  if (typeof value === "object") {
-    if ("richText" in value && Array.isArray(value.richText)) {
-      return value.richText.map((part) => part.text ?? "").join("");
-    }
-    if ("text" in value && typeof value.text === "string") {
-      return value.text;
-    }
-    if ("result" in value) {
-      const result = value.result;
-      if (
-        result !== undefined &&
-        result !== null &&
-        typeof result === "object" &&
-        "error" in result
-      ) {
-        return "";
-      }
-      return result ?? "";
-    }
-  }
-  return String(value);
-}
-
-function pickWorksheet(
-  workbook: ExcelJS.Workbook,
-  preset: ImportPreset
-): ExcelJS.Worksheet {
-  const sheets = workbook.worksheets.filter((ws) => ws.rowCount > 0);
-  if (sheets.length === 0) {
-    throw new ApiError({
-      status: 400,
-      code: "EMPTY_IMPORT_FILE",
-      title: "Empty XLSX Workbook",
-      detail: "The uploaded .xlsx workbook contains no non-empty sheets.",
-    });
-  }
-
-  if (preset === "xtb") {
-    const cashSheet = sheets.find((ws) =>
-      /cash\s*operation|operacj/i.test(ws.name)
-    );
-    if (cashSheet) return cashSheet;
-
-    const posSheet = sheets.find((ws) =>
-      /closed\s*position|open\s*position|pozycj|transakcj/i.test(ws.name)
-    );
-    if (posSheet) return posSheet;
-  }
-
-  return sheets[0]!;
+export async function parseXlsxBuffer(
+  buffer: Buffer,
+  preset: ImportPreset = "universal"
+): Promise<TabularReadResult> {
+  const { sheetName, matrix } = await extractPrimaryXlsxSheet(buffer, preset);
+  return matrixToTabularResult(matrix, preset, sheetName);
 }
 
 export async function readTabularImportFile(input: {
@@ -536,54 +366,12 @@ export async function readTabularImportFile(input: {
   const lowerName = input.fileName.trim().toLowerCase();
   const isXlsx =
     lowerName.endsWith(".xlsx") ||
-    (input.buffer[0] === 0x50 && input.buffer[1] === 0x4b && !lowerName.endsWith(".csv"));
+    (input.buffer[0] === 0x50 &&
+      input.buffer[1] === 0x4b &&
+      !lowerName.endsWith(".csv"));
 
   if (isXlsx) {
-    assertSafeXlsxZipArchive(input.buffer);
-
-    const workbook = new ExcelJS.Workbook();
-    try {
-      const arrayBuf = input.buffer.buffer.slice(
-        input.buffer.byteOffset,
-        input.buffer.byteOffset + input.buffer.byteLength
-      );
-      await workbook.xlsx.load(
-        arrayBuf as unknown as Parameters<typeof workbook.xlsx.load>[0],
-        {
-          ignoreNodes: [
-            "drawing",
-            "extLst",
-            "sheetCalcPr",
-            "conditionalFormatting",
-          ],
-        }
-      );
-    } catch {
-      throw new ApiError({
-        status: 400,
-        code: "XLSX_PARSE_ERROR",
-        title: "XLSX Parse Error",
-        detail: "Unable to read the uploaded .xlsx workbook.",
-      });
-    }
-
-    const sheet = pickWorksheet(workbook, input.preset);
-    if (sheet.actualRowCount > MAX_IMPORT_ROWS + 50) {
-      throw new ApiError({
-        status: 413,
-        code: "ROW_LIMIT_EXCEEDED",
-        title: "Row Limit Exceeded",
-        detail: `Worksheet "${sheet.name}" exceeds the ${MAX_IMPORT_ROWS.toLocaleString("en-US")} row limit.`,
-      });
-    }
-
-    const matrix: unknown[][] = [];
-    sheet.eachRow({ includeEmpty: false }, (row) => {
-      const values = Array.isArray(row.values) ? row.values.slice(1) : [];
-      matrix.push(values.map(extractExcelCellValue));
-    });
-
-    return matrixToTabularResult(matrix, input.preset, sheet.name);
+    return parseXlsxBuffer(input.buffer, input.preset);
   }
 
   if (!lowerName.endsWith(".csv") && !lowerName.endsWith(".txt")) {
