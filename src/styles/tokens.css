@@ -1,0 +1,155 @@
+/* Layer 1 Design Tokens — Single Source of Truth from docs/design/DESIGN.md */
+/* Archetype: precision-dark-terminal (Stakeholder-Calibrated Emerald/Slate Financial Variant) */
+
+:root,
+[data-theme="light"] {
+  --ui-bg: #F3F6FA;
+  --ui-surface: #FFFFFF;
+  --ui-surface-muted: #E7EDF5;
+  --ui-border: #7688A3;
+  --ui-border-subtle: #CBD5E1;
+  --ui-text: #0B1526;
+  --ui-text-muted: #3E506B;
+  --ui-primary: #047857;
+  --ui-primary-hover: #065F46;
+  --ui-primary-fg: #FFFFFF;
+  --ui-primary-tint: #E3F7EE;
+  --ui-success: #047857;
+  --ui-success-bg: #DCFCE7;
+  --ui-warning: #92400E;
+  --ui-warning-bg: #FEF3C7;
+  --ui-danger: #BE123C;
+  --ui-danger-bg: #FFE4E6;
+  --ui-focus-ring: #047857;
+  --ui-fx-color: #0072B2;
+
+  /* Colorblind-Safe Okabe-Ito 6-Series Data-Viz Palette */
+  --ui-viz-1: #0072B2;
+  --ui-viz-2: #D55E00;
+  --ui-viz-3: #009E73;
+  --ui-viz-4: #CC79A7;
+  --ui-viz-5: #E69F00;
+  --ui-viz-6: #576880;
+}
+
+[data-theme="dark"] {
+  --ui-bg: #080D17;
+  --ui-surface: #0E1626;
+  --ui-surface-muted: #152035;
+  --ui-border: #55688B;
+  --ui-border-subtle: #24334F;
+  --ui-text: #EDF3FC;
+  --ui-text-muted: #9BB0CE;
+  --ui-primary: #34D399;
+  --ui-primary-hover: #10B981;
+  --ui-primary-fg: #041B13;
+  --ui-primary-tint: #072B1F;
+  --ui-success: #34D399;
+  --ui-success-bg: #072B1F;
+  --ui-warning: #FBBF24;
+  --ui-warning-bg: #2D1E06;
+  --ui-danger: #FB7185;
+  --ui-danger-bg: #360D19;
+  --ui-focus-ring: #34D399;
+  --ui-fx-color: #56B4E9;
+
+  /* Colorblind-Safe Okabe-Ito 6-Series Data-Viz Palette (Dark Polarity) */
+  --ui-viz-1: #56B4E9;
+  --ui-viz-2: #E69F00;
+  --ui-viz-3: #009E73;
+  --ui-viz-4: #CC79A7;
+  --ui-viz-5: #F0E442;
+  --ui-viz-6: #9BB0CE;
+}
+
+@supports (color: oklch(50% 0 0)) {
+  :root,
+  [data-theme="light"] {
+    --ui-bg: oklch(97.2% 0.006 255);
+    --ui-surface: oklch(100.0% 0.000 0);
+    --ui-surface-muted: oklch(94.4% 0.013 256);
+    --ui-border: oklch(62.2% 0.046 258);
+    --ui-border-subtle: oklch(86.9% 0.020 253);
+    --ui-text: oklch(19.6% 0.038 261);
+    --ui-text-muted: oklch(42.8% 0.051 258);
+    --ui-primary: oklch(50.8% 0.105 166);
+    --ui-primary-hover: oklch(43.2% 0.095 166);
+    --ui-primary-fg: oklch(100.0% 0.000 0);
+    --ui-primary-tint: oklch(96.0% 0.024 162);
+    --ui-success: oklch(50.8% 0.105 166);
+    --ui-success-bg: oklch(96.2% 0.043 157);
+    --ui-warning: oklch(47.3% 0.125 46);
+    --ui-warning-bg: oklch(96.2% 0.058 96);
+    --ui-danger: oklch(51.4% 0.198 17);
+    --ui-danger-bg: oklch(94.1% 0.030 13);
+    --ui-focus-ring: oklch(50.8% 0.105 166);
+    --ui-fx-color: oklch(53.4% 0.141 247);
+
+    --ui-viz-1: oklch(53.4% 0.141 247);
+    --ui-viz-2: oklch(57.8% 0.184 40);
+    --ui-viz-3: oklch(60.6% 0.130 163);
+    --ui-viz-4: oklch(65.3% 0.106 344);
+    --ui-viz-5: oklch(76.4% 0.163 72);
+    --ui-viz-6: oklch(50.9% 0.037 256);
+  }
+
+  [data-theme="dark"] {
+    --ui-bg: oklch(15.9% 0.023 263);
+    --ui-surface: oklch(20.1% 0.034 263);
+    --ui-surface-muted: oklch(24.5% 0.043 263);
+    --ui-border: oklch(51.6% 0.060 262);
+    --ui-border-subtle: oklch(31.8% 0.049 262);
+    --ui-text: oklch(96.2% 0.014 258);
+    --ui-text-muted: oklch(75.1% 0.049 257);
+    --ui-primary: oklch(77.3% 0.153 163);
+    --ui-primary-hover: oklch(69.6% 0.170 162);
+    --ui-primary-fg: oklch(19.5% 0.038 164);
+    --ui-primary-tint: oklch(26.0% 0.047 167);
+    --ui-success: oklch(77.3% 0.153 163);
+    --ui-success-bg: oklch(26.0% 0.047 167);
+    --ui-warning: oklch(83.7% 0.164 84);
+    --ui-warning-bg: oklch(24.8% 0.044 76);
+    --ui-danger: oklch(71.9% 0.169 13);
+    --ui-danger-bg: oklch(23.4% 0.066 6);
+    --ui-focus-ring: oklch(77.3% 0.153 163);
+    --ui-fx-color: oklch(73.6% 0.118 232);
+
+    --ui-viz-1: oklch(73.6% 0.118 232);
+    --ui-viz-2: oklch(76.4% 0.163 72);
+    --ui-viz-3: oklch(60.6% 0.130 163);
+    --ui-viz-4: oklch(65.3% 0.106 344);
+    --ui-viz-5: oklch(90.5% 0.164 102);
+    --ui-viz-6: oklch(75.1% 0.049 257);
+  }
+}
+
+:root {
+  --ui-font-display: "Inter", "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --ui-font-sans: "Inter", "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --ui-font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --ui-space-1: 0.25rem;
+  --ui-space-2: 0.5rem;
+  --ui-space-3: 0.75rem;
+  --ui-space-4: 1rem;
+  --ui-space-5: 1.25rem;
+  --ui-space-6: 1.5rem;
+  --ui-radius-sm: 0.25rem;
+  --ui-radius-md: 0.375rem;
+  --ui-radius-lg: 0.5rem;
+  --ui-shadow-sm: none;
+  --ui-shadow-lg: 0 16px 32px -8px rgb(4 10 22 / 0.55);
+  --ui-duration-fast: 120ms;
+  --ui-duration-base: 160ms;
+  --ui-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
