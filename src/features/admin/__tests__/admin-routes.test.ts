@@ -40,6 +40,10 @@ import { GET as getAuditLogs } from "@/app/api/admin/audit-logs/route";
 import { GET as getDataHealth } from "@/app/api/admin/data-health/route";
 import { POST as postManualSync } from "@/app/api/admin/data-health/sync/route";
 import {
+  DELETE as deleteInstrument,
+  PATCH as patchInstrument,
+} from "@/app/api/admin/instruments/[id]/route";
+import {
   GET as getInstruments,
   POST as postInstrument,
 } from "@/app/api/admin/instruments/route";
@@ -304,5 +308,121 @@ describe("Admin API Routes & RBAC Boundary (AC-16)", () => {
     expect(res.status).toBe(400);
     expect(mockUpdateAdminUser).not.toHaveBeenCalled();
     expect(USER_ID).toBeTruthy();
+    expect(deleteInstrument).toBeDefined();
+  });
+
+  it("returns 400 INVALID_JSON application/problem+json on malformed JSON across admin mutation endpoints (DEF-5)", async () => {
+    mockRequireAdmin.mockResolvedValue(adminSession);
+
+    const malformedInit = (method: "POST" | "PATCH"): RequestInit => ({
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: "{bad",
+    });
+
+    const responses = await Promise.all([
+      patchUser(
+        new Request(
+          `http://localhost/api/admin/users/${USER_ID}`,
+          malformedInit("PATCH")
+        ),
+        { params: Promise.resolve({ id: USER_ID }) }
+      ),
+      postInstrument(
+        new Request(
+          "http://localhost/api/admin/instruments",
+          malformedInit("POST")
+        )
+      ),
+      patchInstrument(
+        new Request(
+          `http://localhost/api/admin/instruments/${INVITE_ID}`,
+          malformedInit("PATCH")
+        ),
+        { params: Promise.resolve({ id: INVITE_ID }) }
+      ),
+      postInvite(
+        new Request(
+          "http://localhost/api/admin/invites",
+          malformedInit("POST")
+        )
+      ),
+      postManualSync(
+        new Request(
+          "http://localhost/api/admin/data-health/sync",
+          malformedInit("POST")
+        )
+      ),
+    ]);
+
+    for (const res of responses) {
+      expect(res.status).toBe(400);
+      expect(res.headers.get("content-type")).toContain(
+        "application/problem+json"
+      );
+      const body = (await res.json()) as { status: number; code: string };
+      expect(body.status).toBe(400);
+      expect(body.code).toBe("INVALID_JSON");
+    }
+
+    expect(mockUpdateAdminUser).not.toHaveBeenCalled();
+    expect(mockCreateAdminInstrument).not.toHaveBeenCalled();
+    expect(mockUpdateAdminInstrument).not.toHaveBeenCalled();
+    expect(mockCreateAdminInvite).not.toHaveBeenCalled();
+    expect(mockTriggerManualMarketSync).not.toHaveBeenCalled();
+  });
+
+  it("still accepts empty body defaults on POST /api/admin/invites and POST /api/admin/data-health/sync", async () => {
+    mockRequireAdmin.mockResolvedValue(adminSession);
+    mockCreateAdminInvite.mockResolvedValue({
+      plaintextCode: "INV-ABCD-EFGH-2345",
+      invite: {
+        id: INVITE_ID,
+        codePrefix: "INV-ABCD",
+        maxUses: 1,
+        usedCount: 0,
+        status: "ACTIVE",
+        expiresAt: null,
+        revokedAt: null,
+        consumedAt: null,
+        note: null,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    mockTriggerManualMarketSync.mockResolvedValue({
+      jobId: "55555555-5555-4555-8555-555555555555",
+      jobType: "FULL",
+      status: "SUCCESS",
+      activeInstrumentCount: 5,
+      fetchedQuotesCount: 5,
+      failedQuotesCount: 0,
+      fetchedFxCount: 7,
+      failedFxCount: 0,
+      failedTickers: [],
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+    });
+
+    const inviteRes = await postInvite(
+      new Request("http://localhost/api/admin/invites", { method: "POST" })
+    );
+    expect(inviteRes.status).toBe(201);
+    expect(mockCreateAdminInvite).toHaveBeenCalledWith(
+      ADMIN_ID,
+      expect.objectContaining({ maxUses: 1 }),
+      expect.any(String)
+    );
+
+    const syncRes = await postManualSync(
+      new Request("http://localhost/api/admin/data-health/sync", {
+        method: "POST",
+      })
+    );
+    expect(syncRes.status).toBe(200);
+    expect(mockTriggerManualMarketSync).toHaveBeenCalledWith(
+      ADMIN_ID,
+      { jobType: "FULL" },
+      expect.any(String)
+    );
   });
 });

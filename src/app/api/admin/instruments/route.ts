@@ -7,6 +7,7 @@ import {
   createAdminInstrument,
   listAdminInstruments,
 } from "@/features/admin/server/admin-service";
+import { parseJsonBody } from "@/features/admin/server/http";
 import { createTraceId, handleRouteError } from "@/lib/api-error";
 import { requireAdmin } from "@/lib/auth-guards";
 
@@ -37,7 +38,7 @@ export async function POST(request: Request) {
   const traceId = createTraceId(request);
   try {
     const session = await requireAdmin(request.headers);
-    const body = await request.json();
+    const body = await parseJsonBody(request);
     const input = AdminInstrumentCreateSchema.parse(body);
     const created = await createAdminInstrument(
       session.user.id,

@@ -598,6 +598,15 @@ export async function updateAdminUser(
       });
     }
 
+    let revokedSessionsCount = 0;
+    if (input.status === "SUSPENDED") {
+      const revokeRes = await db.execute<{ revoked_count: number }>(
+        sql`SELECT public.revoke_user_sessions(${targetUserId}::uuid) AS revoked_count`
+      );
+      const firstRow = revokeRes.rows[0] as { revoked_count?: number } | undefined;
+      revokedSessionsCount = Number(firstRow?.revoked_count ?? 0);
+    }
+
     const action =
       input.status === "SUSPENDED"
         ? "USER_SUSPENDED"
@@ -614,6 +623,7 @@ export async function updateAdminUser(
         status: updated.status,
         tier: updated.tier,
         role: updated.role,
+        ...(input.status === "SUSPENDED" ? { revokedSessionsCount } : {}),
       },
       correlationId,
     });

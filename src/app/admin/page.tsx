@@ -9,7 +9,7 @@ import { isFeatureEnabled } from "@/lib/env";
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
-  const session = await getOptionalSession();
+  const session = await getOptionalSession().catch(() => null);
   if (!session) {
     redirect("/login");
   }

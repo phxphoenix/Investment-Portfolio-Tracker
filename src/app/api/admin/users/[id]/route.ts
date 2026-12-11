@@ -4,6 +4,7 @@ import {
   AdminUserUpdateSchema,
 } from "@/features/admin/contracts";
 import { updateAdminUser } from "@/features/admin/server/admin-service";
+import { parseJsonBody } from "@/features/admin/server/http";
 import { createTraceId, handleRouteError } from "@/lib/api-error";
 import { requireAdmin } from "@/lib/auth-guards";
 
@@ -16,7 +17,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   try {
     const session = await requireAdmin(request.headers);
     const { id } = AdminIdParamSchema.parse(await context.params);
-    const body = await request.json();
+    const body = await parseJsonBody(request);
     const input = AdminUserUpdateSchema.parse(body);
     const updated = await updateAdminUser(session.user.id, id, input, traceId);
     return NextResponse.json({ item: updated });

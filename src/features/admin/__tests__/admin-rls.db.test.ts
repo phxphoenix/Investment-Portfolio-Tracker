@@ -361,6 +361,92 @@ describe("Admin Privacy-by-Design RLS, Audit Log Immutability & Governance DB Su
     );
   });
 
+  it("revokes all active public.sessions rows for a suspended user and logs USER_SUSPENDED with revokedSessionsCount (SEC-03)", async () => {
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+
+    await executeWithAuthContext(harness.runtimePool, async (client) => {
+      await client.query(
+        `UPDATE public.users SET status = 'ACTIVE' WHERE id = $1`,
+        [INVESTOR_ID]
+      );
+      await client.query(
+        `DELETE FROM public.sessions WHERE user_id IN ($1, $2)`,
+        [INVESTOR_ID, ADMIN_ID]
+      );
+      await client.query(
+        `INSERT INTO public.sessions (user_id, token, expires_at) VALUES
+          ($1, 'investor-session-token-1', $3),
+          ($1, 'investor-session-token-2', $3),
+          ($2, 'admin-session-token-1', $3)`,
+        [INVESTOR_ID, ADMIN_ID, expiresAt]
+      );
+    });
+
+    // Non-suspension governance updates must leave active sessions intact,
+    // and admin_directory must remain unable to SELECT session tokens.
+    await updateAdminUser(
+      ADMIN_ID,
+      INVESTOR_ID,
+      { tier: "FREE" },
+      "trace-tier-only-sec03",
+      harness.adminRunner
+    );
+    await executeWithAdminContext(
+      harness.runtimePool,
+      "admin_directory",
+      async (client) => {
+        const readable = await client.query(`SELECT id FROM public.sessions`);
+        expect(readable.rows).toHaveLength(0);
+      }
+    );
+    await executeWithAuthContext(harness.runtimePool, async (client) => {
+      const beforeSuspend = await client.query<{ id: string }>(
+        `SELECT id FROM public.sessions WHERE user_id = $1`,
+        [INVESTOR_ID]
+      );
+      expect(beforeSuspend.rows).toHaveLength(2);
+    });
+
+    const suspended = await updateAdminUser(
+      ADMIN_ID,
+      INVESTOR_ID,
+      { status: "SUSPENDED" },
+      "trace-suspend-sec03",
+      harness.adminRunner
+    );
+    expect(suspended.status).toBe("SUSPENDED");
+
+    await executeWithAuthContext(harness.runtimePool, async (client) => {
+      const investorSessions = await client.query<{ id: string }>(
+        `SELECT id FROM public.sessions WHERE user_id = $1`,
+        [INVESTOR_ID]
+      );
+      expect(investorSessions.rows).toHaveLength(0);
+
+      const adminSessions = await client.query<{ id: string }>(
+        `SELECT id FROM public.sessions WHERE user_id = $1`,
+        [ADMIN_ID]
+      );
+      expect(adminSessions.rows).toHaveLength(1);
+    });
+
+    const auditPage = await listAdminAuditLogs(
+      { action: "USER_SUSPENDED", targetType: "user", limit: 10, offset: 0 },
+      harness.adminRunner
+    );
+    const matchingLog = auditPage.items.find(
+      (entry) =>
+        entry.targetId === INVESTOR_ID &&
+        entry.correlationId === "trace-suspend-sec03"
+    );
+    expect(matchingLog).toBeDefined();
+    expect(matchingLog?.action).toBe("USER_SUSPENDED");
+    expect(matchingLog?.metadata).toMatchObject({
+      status: "SUSPENDED",
+      revokedSessionsCount: 2,
+    });
+  });
+
   it("returns deduplicated data health metrics without leaking tenant PII (AC-12, AC-13)", async () => {
     const health = await getDataHealthSummary(harness.adminRunner);
     expect(health.activeDistinctTickers).toBe(1);
