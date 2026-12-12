@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { MAX_IMPORT_FILE_BYTES } from "@/features/import-export/contracts";
+import {
+  MAX_IMPORT_COLUMNS,
+  MAX_IMPORT_FILE_BYTES,
+} from "@/features/import-export/contracts";
 import {
   buildMinimalXlsxBuffer,
   buildSyntheticZipBuffer,
@@ -17,6 +20,8 @@ import {
   mapRawRowsToCandidates,
   suggestColumnMapping,
 } from "@/features/import-export/server/parsers";
+import { extractPrimaryXlsxSheet } from "@/features/import-export/server/xlsx-reader";
+import { ApiError } from "@/lib/api-error";
 
 async function buildXlsxBuffer(
   sheets: Array<{ name: string; rows: unknown[][] }>
@@ -591,5 +596,241 @@ describe("File Reader Security Ceilings & Format Parsers (AC-11)", () => {
     expect((tabular.rows[0]?.cells.executed_at as Date).toISOString()).toBe(
       "2026-12-08T12:00:00.000Z"
     );
+  });
+
+  it("rejects .xlsx with non-empty sparse XFD1 cell (col 16383) immediately with 400 COLUMN_LIMIT_EXCEEDED (SEC-07)", async () => {
+    const sparseDataXml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      "<sheetData>" +
+      '<row r="1">' +
+      '<c r="A1" t="inlineStr"><is><t>executed_at</t></is></c>' +
+      '<c r="B1" t="inlineStr"><is><t>ticker</t></is></c>' +
+      '<c r="XFD1"><v>1</v></c>' +
+      "</row>" +
+      '<row r="2">' +
+      '<c r="A2" t="inlineStr"><is><t>2026-12-08T10:00:00Z</t></is></c>' +
+      '<c r="B2" t="inlineStr"><is><t>AAPL</t></is></c>' +
+      "</row>" +
+      "</sheetData>" +
+      "</worksheet>";
+
+    const sparseXlsx = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: Buffer.from(sparseDataXml, "utf8"),
+      },
+    ]);
+
+    await expect(
+      readTabularImportFile({
+        buffer: sparseXlsx,
+        fileName: "sparse-xfd-oom.xlsx",
+        preset: "universal",
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "COLUMN_LIMIT_EXCEEDED",
+    });
+
+    // Also reject column index 256 (IW1, 1-based col 257) just above MAX_IMPORT_COLUMNS = 256
+    const boundaryExceededXml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      "<sheetData>" +
+      '<row r="1">' +
+      '<c r="A1" t="inlineStr"><is><t>ticker</t></is></c>' +
+      '<c r="IW1" t="inlineStr"><is><t>extra</t></is></c>' +
+      "</row>" +
+      "</sheetData>" +
+      "</worksheet>";
+
+    const boundaryXlsx = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: Buffer.from(boundaryExceededXml, "utf8"),
+      },
+    ]);
+
+    await expect(
+      parseXlsxBuffer(boundaryXlsx, "universal")
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "COLUMN_LIMIT_EXCEEDED",
+    });
+  });
+
+  it("ignores blank/self-closing formatted XFD1/XFD2 cells in .xlsx without allocating 16,384 columns (SEC-07)", async () => {
+    const blankTrailingXfdXml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      "<sheetData>" +
+      '<row r="1">' +
+      '<c r="A1" t="inlineStr"><is><t>executed_at</t></is></c>' +
+      '<c r="B1" t="inlineStr"><is><t>ticker</t></is></c>' +
+      '<c r="C1" t="inlineStr"><is><t>type</t></is></c>' +
+      '<c r="D1" t="inlineStr"><is><t>quantity</t></is></c>' +
+      '<c r="E1" t="inlineStr"><is><t>unit_price</t></is></c>' +
+      '<c r="F1" t="inlineStr"><is><t>currency</t></is></c>' +
+      '<c r="XFD1"/>' +
+      '<c r="XFD1" s="1"><v></v></c>' +
+      "</row>" +
+      '<row r="2">' +
+      '<c r="A2" t="inlineStr"><is><t>2026-12-08T10:00:00Z</t></is></c>' +
+      '<c r="B2" t="inlineStr"><is><t>AAPL</t></is></c>' +
+      '<c r="C2" t="inlineStr"><is><t>BUY</t></is></c>' +
+      '<c r="D2"><v>5</v></c>' +
+      '<c r="E2"><v>190.5</v></c>' +
+      '<c r="F2" t="inlineStr"><is><t>USD</t></is></c>' +
+      '<c r="XFD2"><v></v></c>' +
+      '<c r="XFD2" t="b"><v></v></c>' +
+      '<c r="XFD2" t="inlineStr"><is><t></t></is></c>' +
+      "</row>" +
+      "</sheetData>" +
+      "</worksheet>";
+
+    const safeXlsx = buildSyntheticZipBuffer([
+      {
+        fileName: "xl/worksheets/sheet1.xml",
+        data: Buffer.from(blankTrailingXfdXml, "utf8"),
+      },
+    ]);
+
+    const sheet = await extractPrimaryXlsxSheet(safeXlsx, "universal");
+    expect(sheet.matrix).toHaveLength(2);
+    expect(sheet.matrix[0]).toHaveLength(6);
+    expect(sheet.matrix[1]).toHaveLength(6);
+
+    const tabular = await readTabularImportFile({
+      buffer: safeXlsx,
+      fileName: "excel-blank-xfd.xlsx",
+      preset: "universal",
+    });
+
+    expect(tabular.headers).toEqual([
+      "executed_at",
+      "ticker",
+      "type",
+      "quantity",
+      "unit_price",
+      "currency",
+    ]);
+    expect(tabular.headers).toHaveLength(6);
+    expect(tabular.rows).toHaveLength(1);
+    expect(tabular.rows[0]?.cells.ticker).toBe("AAPL");
+    expect(tabular.rows[0]?.cells.quantity).toBe(5);
+  });
+
+  it("rejects wide .csv (> 256 columns or > 1024 raw delimiters) immediately with 400 COLUMN_LIMIT_EXCEEDED (SEC-07)", () => {
+    const expectColumnLimitExceeded = (fn: () => unknown) => {
+      let caught: unknown;
+      try {
+        fn();
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ApiError);
+      expect(caught).toMatchObject({
+        status: 400,
+        code: "COLUMN_LIMIT_EXCEEDED",
+      });
+    };
+
+    const header256 = Array.from(
+      { length: MAX_IMPORT_COLUMNS },
+      (_, i) => `col_${i}`
+    ).join(",");
+    const row256 = Array.from(
+      { length: MAX_IMPORT_COLUMNS },
+      (_, i) => String(i)
+    ).join(",");
+    const allowed = readTabularCsvText({
+      csvText: `${header256}\n${row256}\n`,
+      fileName: "exact-256.csv",
+      preset: "universal",
+    });
+    expect(allowed.headers).toHaveLength(MAX_IMPORT_COLUMNS);
+
+    const header300 = Array.from({ length: 300 }, (_, i) => `col_${i}`).join(",");
+    const row300 = Array.from({ length: 300 }, (_, i) => String(i)).join(",");
+    expectColumnLimitExceeded(() =>
+      readTabularCsvText({
+        csvText: `${header300}\n${row300}\n`,
+        fileName: "wide-300.csv",
+        preset: "universal",
+      })
+    );
+
+    const header5000 = Array.from({ length: 5000 }, (_, i) => `c${i}`).join(",");
+    const singleRows = "1\n".repeat(100);
+    expectColumnLimitExceeded(() =>
+      readTabularCsvText({
+        csvText: `${header5000}\n${singleRows}`,
+        fileName: "wide-5000.csv",
+        preset: "universal",
+      })
+    );
+
+    // Also reject excessive empty trailing delimiter columns (> 1024) before object allocation
+    const wideEmptyTrailing = `ticker,type${",".repeat(1200)}\nAAPL,BUY${",".repeat(1200)}\n`;
+    expectColumnLimitExceeded(() =>
+      readTabularCsvText({
+        csvText: wideEmptyTrailing,
+        fileName: "wide-empty-commas.csv",
+        preset: "universal",
+      })
+    );
+  });
+
+  it("prevents prototype pollution from crafted __proto__ / constructor / prototype CSV & XLSX headers (SEC-07)", async () => {
+    const craftedCsv = [
+      "__proto__,constructor,prototype,executed_at,ticker,type,quantity,unit_price,currency",
+      '{"polluted":"yes"},evil,evil2,2026-12-08T10:00:00Z,AAPL,BUY,2,150,USD',
+    ].join("\n");
+
+    const tabular = readTabularCsvText({
+      csvText: craftedCsv,
+      fileName: "proto-pollute.csv",
+      preset: "universal",
+    });
+
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.prototype).not.toHaveProperty("polluted");
+    expect(tabular.rows).toHaveLength(1);
+    const cells = tabular.rows[0]!.cells;
+    expect(Object.getPrototypeOf(cells)).toBeNull();
+    expect(Object.prototype.hasOwnProperty.call(cells, "__proto__")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(cells, "constructor")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(cells, "prototype")).toBe(false);
+    expect(cells.ticker).toBe("AAPL");
+
+    const mapped = mapRawRowsToCandidates({
+      headers: tabular.headers,
+      rows: tabular.rows,
+      preset: "universal",
+    });
+    expect(mapped.candidates[0]).toMatchObject({
+      symbol: "AAPL",
+      type: "BUY",
+      quantity: "2",
+      unitPrice: "150",
+    });
+
+    const xlsxWithProto = await buildXlsxBuffer([
+      {
+        name: "Sheet1",
+        rows: [
+          ["__proto__", "constructor", "ticker", "type"],
+          ['{"polluted":"xlsx"}', "evil", "MSFT", "BUY"],
+        ],
+      },
+    ]);
+    const xlsxTabular = await parseXlsxBuffer(xlsxWithProto, "universal");
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(xlsxTabular.rows[0]!.cells)).toBeNull();
+    expect(
+      Object.prototype.hasOwnProperty.call(xlsxTabular.rows[0]!.cells, "__proto__")
+    ).toBe(false);
+    expect(xlsxTabular.rows[0]!.cells.ticker).toBe("MSFT");
   });
 });

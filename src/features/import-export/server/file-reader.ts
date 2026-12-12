@@ -1,11 +1,19 @@
 import Papa from "papaparse";
 import {
   type ImportPreset,
+  MAX_IMPORT_COLUMNS,
   MAX_IMPORT_FILE_BYTES,
   MAX_IMPORT_ROWS,
 } from "@/features/import-export/contracts";
 import { extractPrimaryXlsxSheet } from "@/features/import-export/server/xlsx-reader";
 import { ApiError } from "@/lib/api-error";
+
+const MAX_RAW_ROW_COLUMNS = 1024;
+const RESERVED_PROTOTYPE_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
 
 export interface RawTabularRow {
   rowNumber: number;
@@ -156,10 +164,47 @@ function makeUniqueHeaders(rawHeaders: unknown[]): string[] {
   });
 }
 
+function assertMatrixColumnLimits(matrix: unknown[][]): void {
+  for (let rowIdx = 0; rowIdx < matrix.length; rowIdx += 1) {
+    const row = matrix[rowIdx];
+    if (!row) continue;
+
+    if (row.length > MAX_RAW_ROW_COLUMNS) {
+      throw new ApiError({
+        status: 400,
+        code: "COLUMN_LIMIT_EXCEEDED",
+        title: "Too Many Columns",
+        detail: `Uploaded file row ${rowIdx + 1} has ${row.length} columns, exceeding the maximum width of ${MAX_RAW_ROW_COLUMNS} columns.`,
+      });
+    }
+
+    let nonEmptyCols = 0;
+    for (let colIdx = 0; colIdx < row.length; colIdx += 1) {
+      const cell = row[colIdx];
+      if (
+        cell !== null &&
+        cell !== undefined &&
+        String(cell).trim().length > 0
+      ) {
+        nonEmptyCols += 1;
+        if (nonEmptyCols > MAX_IMPORT_COLUMNS) {
+          throw new ApiError({
+            status: 400,
+            code: "COLUMN_LIMIT_EXCEEDED",
+            title: "Too Many Columns",
+            detail: `Uploaded file row ${rowIdx + 1} exceeds the maximum limit of ${MAX_IMPORT_COLUMNS} columns.`,
+          });
+        }
+      }
+    }
+  }
+}
+
 function matrixToTabularResult(
   matrix: unknown[][],
   preset: ImportPreset,
-  sheetName?: string
+  sheetName?: string,
+  options?: { columnLimitsChecked?: boolean }
 ): TabularReadResult {
   if (matrix.length === 0) {
     throw new ApiError({
@@ -168,6 +213,10 @@ function matrixToTabularResult(
       title: "Empty Import File",
       detail: "The uploaded file contains no readable rows.",
     });
+  }
+
+  if (!options?.columnLimitsChecked) {
+    assertMatrixColumnLimits(matrix);
   }
 
   const headerIdx = detectHeaderRowIndex(matrix, preset);
@@ -191,9 +240,27 @@ function matrixToTabularResult(
     });
   }
 
+  if (lastNonEmptyHeaderCol + 1 > MAX_IMPORT_COLUMNS) {
+    throw new ApiError({
+      status: 400,
+      code: "COLUMN_LIMIT_EXCEEDED",
+      title: "Too Many Columns",
+      detail: `Header row spans ${lastNonEmptyHeaderCol + 1} columns, exceeding the maximum limit of ${MAX_IMPORT_COLUMNS} columns.`,
+    });
+  }
+
   const headers = makeUniqueHeaders(
     headerRawRow.slice(0, lastNonEmptyHeaderCol + 1)
   );
+  if (headers.length > MAX_IMPORT_COLUMNS) {
+    throw new ApiError({
+      status: 400,
+      code: "COLUMN_LIMIT_EXCEEDED",
+      title: "Too Many Columns",
+      detail: `Header row exceeds the maximum limit of ${MAX_IMPORT_COLUMNS} columns.`,
+    });
+  }
+
   const rows: RawTabularRow[] = [];
 
   for (let i = headerIdx + 1; i < matrix.length; i += 1) {
@@ -209,9 +276,12 @@ function matrixToTabularResult(
       });
     }
 
-    const cells: Record<string, unknown> = {};
+    const cells = Object.create(null) as Record<string, unknown>;
     for (let colIdx = 0; colIdx < headers.length; colIdx += 1) {
       const header = headers[colIdx]!;
+      if (RESERVED_PROTOTYPE_KEYS.has(header)) {
+        continue;
+      }
       cells[header] = colIdx < rawRow.length ? rawRow[colIdx] : "";
     }
 
@@ -314,6 +384,8 @@ export function readTabularCsvText(input: {
     });
   }
 
+  assertMatrixColumnLimits(parsed.data);
+
   // Fast pre-check before building cell records (allow up to 50 header/metadata rows)
   if (parsed.data.length > MAX_IMPORT_ROWS + 50) {
     const nonEmptyCount = parsed.data.filter((r) =>
@@ -329,7 +401,9 @@ export function readTabularCsvText(input: {
     }
   }
 
-  return matrixToTabularResult(parsed.data, input.preset);
+  return matrixToTabularResult(parsed.data, input.preset, undefined, {
+    columnLimitsChecked: true,
+  });
 }
 
 export async function parseXlsxBuffer(

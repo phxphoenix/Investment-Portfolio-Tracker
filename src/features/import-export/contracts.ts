@@ -14,6 +14,7 @@ import {
 
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_IMPORT_ROWS = 10_000;
+export const MAX_IMPORT_COLUMNS = 256;
 export const MAX_XLSX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024; // 50 MB zip-bomb ceiling
 
 export const ImportPresetSchema = z.enum([

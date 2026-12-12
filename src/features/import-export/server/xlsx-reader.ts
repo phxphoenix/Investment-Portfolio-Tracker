@@ -1,6 +1,7 @@
 import zlib from "node:zlib";
 import {
   type ImportPreset,
+  MAX_IMPORT_COLUMNS,
   MAX_IMPORT_ROWS,
   MAX_XLSX_UNCOMPRESSED_BYTES,
 } from "@/features/import-export/contracts";
@@ -1014,7 +1015,9 @@ function parseWorksheetXml(
           resolved = cellValueText;
         } else if (cellType === "b") {
           const trimmed = cellValueText.trim().toLowerCase();
-          resolved = trimmed === "1" || trimmed === "true";
+          if (trimmed.length > 0) {
+            resolved = trimmed === "1" || trimmed === "true";
+          }
         } else if (cellType === "e") {
           resolved = "";
         } else {
@@ -1034,14 +1037,31 @@ function parseWorksheetXml(
           }
         }
 
-        if (resolved !== "" && resolved !== null && resolved !== undefined) {
-          rowHasValue = true;
+        inCell = false;
+        cellValueText = "";
+        cellInlineText = "";
+
+        if (resolved === "" || resolved === null || resolved === undefined) {
+          return;
         }
-        while (rowCells.length < cellColIdx) {
+
+        if (cellColIdx < 0 || cellColIdx >= MAX_IMPORT_COLUMNS) {
+          throw new ApiError({
+            status: 400,
+            code: "COLUMN_LIMIT_EXCEEDED",
+            title: "Too Many Columns",
+            detail: `Worksheet "${entryName}" exceeds the maximum limit of ${MAX_IMPORT_COLUMNS} columns.`,
+          });
+        }
+
+        rowHasValue = true;
+        while (
+          rowCells.length < cellColIdx &&
+          rowCells.length < MAX_IMPORT_COLUMNS
+        ) {
           rowCells.push("");
         }
         rowCells[cellColIdx] = resolved;
-        inCell = false;
       } else if (name === "row" && inRow) {
         if (rowHasValue) {
           if (matrix.length >= MAX_IMPORT_ROWS + 50) {
