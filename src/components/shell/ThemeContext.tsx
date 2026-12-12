@@ -26,10 +26,50 @@ const STORAGE_KEY = "portfolio_theme";
 const COOKIE_KEY = "ui_theme";
 const THEME_EVENT = "portfolio:theme-change";
 
+let pendingThemeSwitchRaf: number | null = null;
+
+function clearThemeSwitchingFlag(root: HTMLElement) {
+  pendingThemeSwitchRaf = null;
+  root.removeAttribute("data-theme-switching");
+}
+
 function applyThemeToDocument(theme: ThemePolarity) {
   if (typeof document === "undefined") return;
-  document.documentElement.setAttribute("data-theme", theme);
+  const root = document.documentElement;
+  const previousTheme = root.getAttribute("data-theme");
+  const isThemeSwitch = previousTheme !== theme;
+
+  if (isThemeSwitch) {
+    root.setAttribute("data-theme-switching", "true");
+  }
+
+  root.setAttribute("data-theme", theme);
   document.cookie = `${COOKIE_KEY}=${theme}; Path=/; Max-Age=31536000; SameSite=Lax`;
+
+  if (!isThemeSwitch) {
+    return;
+  }
+
+  // Force synchronous reflow while transition-duration is 0ms so surfaces, text,
+  // and transition-colors controls switch polarity atomically without mid-fade contrast loss.
+  void root.offsetHeight;
+
+  if (
+    typeof window !== "undefined" &&
+    typeof window.requestAnimationFrame === "function"
+  ) {
+    if (
+      pendingThemeSwitchRaf !== null &&
+      typeof window.cancelAnimationFrame === "function"
+    ) {
+      window.cancelAnimationFrame(pendingThemeSwitchRaf);
+    }
+    pendingThemeSwitchRaf = window.requestAnimationFrame(() => {
+      clearThemeSwitchingFlag(root);
+    });
+  } else {
+    clearThemeSwitchingFlag(root);
+  }
 }
 
 function subscribeTheme(onStoreChange: () => void) {

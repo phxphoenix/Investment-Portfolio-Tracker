@@ -88,3 +88,12 @@
   letter-spacing: -0.025em;
   line-height: 1.2;
 }
+
+/* Prevent mid-fade contrast flashes when switching Dark <-> Light theme polarity */
+html[data-theme-switching="true"],
+html[data-theme-switching="true"] *,
+html[data-theme-switching="true"] *::before,
+html[data-theme-switching="true"] *::after {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+}
