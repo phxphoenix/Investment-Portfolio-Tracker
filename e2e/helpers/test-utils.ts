@@ -46,6 +46,14 @@ export async function assertNoHorizontalOverflow(
  * Runs @axe-core/playwright WCAG 2.1 AA audit and asserts zero critical/serious violations.
  */
 export async function assertWcagAA(page: Page, label: string): Promise<void> {
+  await page.evaluate(async () => {
+    const anims = document.getAnimations().filter((anim) => {
+      const timing = anim.effect?.getComputedTiming();
+      return !timing || timing.iterations !== Infinity;
+    });
+    await Promise.allSettled(anims.map((anim) => anim.finished));
+  });
+
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze();

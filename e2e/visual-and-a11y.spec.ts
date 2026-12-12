@@ -60,6 +60,10 @@ test.describe("Multi-Viewport Visual Parity, Design Tokens & WCAG 2.1 AA", () =>
       await toLightButton.click();
 
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await expect(page.locator("html")).not.toHaveAttribute(
+        "data-theme-switching",
+        "true"
+      );
       const lightTokens = await readDesignTokens(page);
       expect(lightTokens.theme).toBe("light");
       expect(lightTokens.uiBg).not.toBe(darkTokens.uiBg);
@@ -84,6 +88,14 @@ test.describe("Multi-Viewport Visual Parity, Design Tokens & WCAG 2.1 AA", () =>
       await expect(toDarkButton).toBeVisible();
       await toDarkButton.click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      await expect(page.locator("html")).not.toHaveAttribute(
+        "data-theme-switching",
+        "true"
+      );
+      await assertWcagAA(
+        page,
+        `${route.path} [${testInfo.project.name} / dark-restored]`
+      );
     });
   }
 
@@ -186,6 +198,10 @@ test.describe("Multi-Viewport Visual Parity, Design Tokens & WCAG 2.1 AA", () =>
           "data-theme",
           "light"
         );
+        await expect(page.locator("html")).not.toHaveAttribute(
+          "data-theme-switching",
+          "true"
+        );
         await assertNoHorizontalOverflow(
           page,
           `${routePath} [${testInfo.project.name} / light]`
@@ -202,6 +218,10 @@ test.describe("Multi-Viewport Visual Parity, Design Tokens & WCAG 2.1 AA", () =>
         await expect(page.locator("html")).toHaveAttribute(
           "data-theme",
           "dark"
+        );
+        await expect(page.locator("html")).not.toHaveAttribute(
+          "data-theme-switching",
+          "true"
         );
       }
     }
