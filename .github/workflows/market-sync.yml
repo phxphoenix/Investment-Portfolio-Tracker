@@ -1,0 +1,58 @@
+name: Market Data & FX Sync
+
+on:
+  schedule:
+    # Every 30 minutes during EU/US equity market hours (Mon-Fri UTC)
+    - cron: "*/30 7-21 * * 1-5"
+    # Every 2 hours on weekends for 24/7 crypto quotes
+    - cron: "0 */2 * * 0,6"
+  workflow_dispatch:
+    inputs:
+      job_type:
+        description: "Sync job scope"
+        required: false
+        default: "FULL"
+        type: choice
+        options:
+          - FULL
+          - EQUITIES_ETF
+          - CRYPTO
+          - FX
+
+permissions: {}
+
+concurrency:
+  group: market-sync-cron
+  cancel-in-progress: false
+
+jobs:
+  market-sync:
+    name: Trigger Centralized Market Sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call /api/cron/market-sync
+        env:
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          JOB_TYPE: ${{ inputs.job_type || 'FULL' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APP_BASE_URL}" ] || [ -z "${CRON_SECRET}" ]; then
+            echo "ERROR: APP_BASE_URL and CRON_SECRET secrets must be configured." >&2
+            exit 1
+          fi
+          case "${JOB_TYPE}" in
+            FULL|EQUITIES_ETF|CRYPTO|FX) ;;
+            *)
+              echo "ERROR: Unsupported JOB_TYPE." >&2
+              exit 1
+              ;;
+          esac
+          TARGET_URL="${APP_BASE_URL%/}/api/cron/market-sync"
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d "{\"jobType\":\"${JOB_TYPE}\"}" \
+            "${TARGET_URL}"
