@@ -240,6 +240,30 @@ function TransactionDrawerForm({
     setServerError(null);
   };
 
+  const handleInstrumentSearchChange = (nextQuery: string) => {
+    setInstrumentSearch(nextQuery);
+    const normalized = nextQuery.trim().toLowerCase();
+    const matches = normalized
+      ? instruments.filter(
+          (inst) =>
+            inst.ticker.toLowerCase().includes(normalized) ||
+            inst.name.toLowerCase().includes(normalized) ||
+            (inst.isin?.toLowerCase().includes(normalized) ?? false) ||
+            inst.mic.toLowerCase().includes(normalized)
+        )
+      : instruments;
+
+    if (matches.length === 0) {
+      updateField("instrumentId", "");
+      return;
+    }
+
+    const stillVisible = matches.some((inst) => inst.id === form.instrumentId);
+    if (!stillVisible) {
+      handleInstrumentChange(matches[0]!.id);
+    }
+  };
+
   const handleTypeChange = (nextType: TransactionType) => {
     setForm((prev) => ({
       ...prev,
@@ -450,7 +474,7 @@ function TransactionDrawerForm({
           id="tx-instrument-search"
           type="search"
           value={instrumentSearch}
-          onChange={(e) => setInstrumentSearch(e.target.value)}
+          onChange={(e) => handleInstrumentSearchChange(e.target.value)}
           placeholder="Search MSFT, VWCE, CDR.WA, IE00..."
         />
       </Field>

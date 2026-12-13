@@ -584,4 +584,102 @@ describe("TransactionLedgerView (S6)", () => {
     expect(alert).toHaveTextContent(/Database connection timed out/i);
     expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
   });
+
+  it("syncs selected instrumentId and currency when filtering instruments by search query", async () => {
+    const user = userEvent.setup();
+    const captured: { body: Record<string, unknown> | null } = { body: null };
+    const makeJson = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    fetchMock.mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/transactions" && init?.method === "POST") {
+          captured.body = JSON.parse(String(init.body ?? "{}")) as Record<
+            string,
+            unknown
+          >;
+          return makeJson(
+            {
+              data: {
+                ...SAMPLE_TRANSACTIONS[0],
+                id: "tx-cdr-1",
+                instrumentId: INSTRUMENTS[1]!.id,
+                instrumentTicker: "CDR.WA",
+                instrumentMic: "XWAR",
+                instrumentName: "CD Projekt SA",
+                currency: "PLN",
+                fxRateToBase: "1.0000",
+              },
+            },
+            201
+          );
+        }
+        if (url.startsWith("/api/transactions")) {
+          return makeJson({
+            data: {
+              items: SAMPLE_TRANSACTIONS,
+              nextCursor: null,
+              hasMore: false,
+            },
+          });
+        }
+        return makeJson({
+          rate: "4.0500",
+          rateDate: "2026-12-09",
+          requestedDate: "2026-12-09",
+          isFallbackDate: false,
+        });
+      }
+    );
+
+    renderWithProviders(
+      <TransactionLedgerView
+        initialTransactions={SAMPLE_TRANSACTIONS}
+        initialNextCursor={null}
+        initialHasMore={false}
+        accounts={ACCOUNTS}
+        instruments={INSTRUMENTS}
+      />
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /\+ Record Transaction/i })
+    );
+    const dialog = screen.getByRole("dialog");
+
+    // Default instrument is index 0 (MSFT / USD). Filter down to CDR without touching <select>.
+    const searchInput = within(dialog).getByLabelText(/Filter Instruments/i);
+    await user.type(searchInput, "CDR");
+
+    const instrumentSelect = within(dialog).getByLabelText(
+      /Instrument \(Ticker \/ ISIN\)/i
+    ) as HTMLSelectElement;
+    expect(instrumentSelect.value).toBe(INSTRUMENTS[1]!.id);
+
+    const currencySelect = within(dialog).getByLabelText(
+      /^Currency$/i
+    ) as HTMLSelectElement;
+    expect(currencySelect.value).toBe("PLN");
+
+    await user.clear(within(dialog).getByLabelText(/Quantity/i));
+    await user.type(within(dialog).getByLabelText(/Quantity/i), "145");
+    await user.clear(within(dialog).getByLabelText(/Unit Price/i));
+    await user.type(within(dialog).getByLabelText(/Unit Price/i), "123");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: /Save to Ledger/i })
+    );
+
+    await waitFor(() => {
+      expect(captured.body).not.toBeNull();
+    });
+
+    expect(captured.body?.instrumentId).toBe(INSTRUMENTS[1]!.id);
+    expect(captured.body?.currency).toBe("PLN");
+    expect(captured.body?.fxRateToBase).toBe("1.0000");
+  });
 });
