@@ -32,9 +32,9 @@ async function seed() {
       const adminId = adminRes.rows[0]!.id;
       await client.query(
         `INSERT INTO public.auth_accounts (user_id, account_id, provider_id, password)
-         VALUES ($1, $1::text, 'credential', $2)
+         VALUES ($1::uuid, $2::text, 'credential', $3)
          ON CONFLICT (provider_id, account_id) DO UPDATE SET password = EXCLUDED.password`,
-        [adminId, passwordHash]
+        [adminId, adminId, passwordHash]
       );
       await client.query("COMMIT");
       console.info("[db:seed] Seeded initial ADMIN user.");
