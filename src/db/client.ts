@@ -37,9 +37,14 @@ export function getRuntimePool(): Pool {
 }
 
 export function createMigratorPool(): Pool {
-  const url = process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL;
+  const url =
+    process.env.DIRECT_DATABASE_URL ??
+    process.env.DATABASE_URL_UNPOOLED ??
+    process.env.DATABASE_URL;
   if (!url) {
-    throw new Error("DIRECT_DATABASE_URL or DATABASE_URL must be configured");
+    throw new Error(
+      "DIRECT_DATABASE_URL, DATABASE_URL_UNPOOLED, or DATABASE_URL must be configured"
+    );
   }
   return createPool(url, 2);
 }
