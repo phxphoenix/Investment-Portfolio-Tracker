@@ -380,7 +380,7 @@ export function AuthAccessView({
                     type="text"
                     tabular
                     autoComplete="off"
-                    placeholder="INV-2026-ALPHA"
+                    placeholder="Enter your invite code"
                     value={inviteCode}
                     onChange={(e) => setInviteCode(e.target.value)}
                     hasError={Boolean(fieldErrors.inviteCode)}
