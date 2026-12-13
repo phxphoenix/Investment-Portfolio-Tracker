@@ -28,8 +28,12 @@ function createAuthPoolProxy() {
       if (typeof textOrConfig === "string") {
         return client.query(textOrConfig, values);
       }
-      const cfg = textOrConfig as { text: string; values?: unknown[] };
-      return client.query(cfg.text, cfg.values ?? values);
+      const cfg = textOrConfig as {
+        text: string;
+        values?: unknown[];
+        rowMode?: "array";
+      };
+      return client.query(cfg, values);
     };
 
     const existing = authTxStorage.getStore();

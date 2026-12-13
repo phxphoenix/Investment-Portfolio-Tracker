@@ -13,7 +13,9 @@ export interface QueryResultLike<T = Record<string, unknown>> {
 
 export interface QueryClientLike {
   query<T = Record<string, unknown>>(
-    text: string,
+    textOrConfig:
+      | string
+      | { text: string; values?: unknown[]; rowMode?: "array" | undefined },
     values?: unknown[]
   ): Promise<QueryResultLike<T>>;
   release(err?: Error | boolean): void;
